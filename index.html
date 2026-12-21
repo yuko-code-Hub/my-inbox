@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>Inbox</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <main class="app-container">
+    <!-- ヘッダー -->
+    <header class="app-header">
+      <h1 class="app-title">Inbox</h1>
+      <div class="stats-row" aria-live="polite">
+        <span class="stat-item">残り <span class="stat-value" id="remainingCount">0</span> 件</span>
+        <span class="stat-divider" aria-hidden="true"></span>
+        <span class="stat-item stat-item--done">今日消化 <span class="stat-value" id="todayDoneCount">0</span> 件</span>
+      </div>
+    </header>
+
+    <!-- タスク追加バー -->
+    <form class="input-bar" id="taskForm" autocomplete="off">
+      <input
+        type="text"
+        id="taskInput"
+        class="task-input"
+        placeholder="思いついたタスクをポイッと入力..."
+        aria-label="新しいタスク"
+        enterkeyhint="done"
+      >
+      <button type="submit" class="add-btn" aria-label="タスクを追加">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <line x1="12" y1="5" x2="12" y2="19"></line>
+          <line x1="5" y1="12" x2="19" y2="12"></line>
+        </svg>
+        <span>追加</span>
+      </button>
+    </form>
+
+    <!-- Inboxタスクリスト -->
+    <section class="inbox-section" aria-label="未消化のタスク">
+      <ul class="task-list" id="taskList"></ul>
+
+      <div class="empty-state" id="emptyState" hidden>
+        <div class="empty-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <polyline points="20 6 9 17 4 12"></polyline>
+          </svg>
+        </div>
+        <p class="empty-title">Inboxは空です。スッキリ！</p>
+        <p class="empty-subtitle">思いついたことがあれば、上の入力欄からいつでも追加できます。</p>
+      </div>
+    </section>
+
+    <!-- 折りたたみの「消化済み」エリア -->
+    <section class="completed-section" aria-label="消化済みのタスク">
+      <button
+        type="button"
+        class="accordion-toggle"
+        id="completedToggle"
+        aria-expanded="false"
+        aria-controls="completedPanel"
+      >
+        <span class="accordion-label">
+          <span>消化済み (<span id="completedCount">0</span>)</span>
+        </span>
+        <svg class="accordion-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <polyline points="6 9 12 15 18 9"></polyline>
+        </svg>
+      </button>
+
+      <div class="completed-panel" id="completedPanel" hidden>
+        <ul class="completed-list" id="completedList"></ul>
+        <p class="completed-empty" id="completedEmpty" hidden>消化済みのタスクはまだありません。</p>
+        <div class="completed-footer" id="completedFooter" hidden>
+          <button type="button" class="clear-btn" id="clearHistoryBtn">履歴をクリア</button>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- トースト通知 -->
+  <div class="toast-region" aria-live="polite" aria-atomic="true">
+    <div class="toast" id="toast" hidden>
+      <span id="toastMessage">消化しました</span>
+      <button type="button" class="toast-undo-btn" id="toastUndoBtn">元に戻す</button>
+    </div>
+  </div>
+
+  <script src="script.js"></script>
+</body>
+</html>
