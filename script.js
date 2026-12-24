@@ -58,7 +58,8 @@
           id: generateId(),
           text,
           createdAt: now - index * 1000,
-          completedAt: null
+          completedAt: null,
+          isMust: false
         }));
         localStorage.setItem(STORAGE_KEYS.initialized, 'true');
         saveTasks();
@@ -67,7 +68,9 @@
 
       if (raw) {
         const parsed = JSON.parse(raw);
-        tasks = Array.isArray(parsed) ? parsed : [];
+        tasks = Array.isArray(parsed)
+          ? parsed.map((task) => ({ ...task, isMust: task.isMust === true }))
+          : [];
       } else {
         tasks = [];
       }
@@ -128,32 +131,67 @@
     return svg;
   }
 
+  // Must切り替え用のトマトアイコン
+  function createTomatoIcon() {
+    const svgNS = 'http://www.w3.org/2000/svg';
+    const svg = document.createElementNS(svgNS, 'svg');
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('aria-hidden', 'true');
+
+    const body = document.createElementNS(svgNS, 'path');
+    body.setAttribute('class', 'tomato-body');
+    body.setAttribute('d', 'M12 7.5c-1.4-1.2-3.1-1.6-4.9-1.1-3.2.9-5.1 4-4.4 7.5.7 3.8 4.3 6.1 9.3 6.1s8.6-2.3 9.3-6.1c.7-3.5-1.2-6.6-4.4-7.5-1.8-.5-3.5-.1-4.9 1.1Z');
+
+    const leaf = document.createElementNS(svgNS, 'path');
+    leaf.setAttribute('class', 'tomato-leaf');
+    leaf.setAttribute('d', 'M12 8.1c-.2-2.2.9-4.4 3.5-5.3-.1 1.8-.8 3.2-2.2 4.1 1.6-1.3 3.5-1.7 5.3-1.1-1.1 1.8-3.4 2.8-5.8 2.4L12 8.1Zm0 0c-.5-1.8-1.9-2.8-3.9-2.8.5 1.8 1.8 2.8 3.9 2.8Z');
+
+    svg.appendChild(body);
+    svg.appendChild(leaf);
+    return svg;
+  }
+
   // 画面描画
   function render() {
     const activeTasks = tasks.filter((t) => t.completedAt === null);
+    const sortedActiveTasks = [
+      ...activeTasks.filter((task) => task.isMust),
+      ...activeTasks.filter((task) => !task.isMust)
+    ];
     const completedTasks = tasks
       .filter((t) => t.completedAt !== null)
       .sort((a, b) => b.completedAt - a.completedAt);
     const todayDoneCount = completedTasks.filter((t) => isToday(t.completedAt)).length;
 
     // カウンター更新
-    remainingCountEl.textContent = String(activeTasks.length);
+    remainingCountEl.textContent = String(sortedActiveTasks.length);
     todayDoneCountEl.textContent = String(todayDoneCount);
     completedCountEl.textContent = String(completedTasks.length);
 
     // 未消化タスクリスト描画
     taskList.innerHTML = '';
-    if (activeTasks.length === 0) {
+    if (sortedActiveTasks.length === 0) {
       emptyState.hidden = false;
     } else {
       emptyState.hidden = true;
-      activeTasks.forEach((task) => {
+      sortedActiveTasks.forEach((task) => {
         const li = document.createElement('li');
         li.className = 'task-item';
         li.dataset.id = task.id;
+        if (task.isMust) li.classList.add('is-must');
         if (task.id === latestAddedId) {
           li.classList.add('is-entering');
         }
+
+        const mustBtn = document.createElement('button');
+        mustBtn.type = 'button';
+        mustBtn.className = 'must-toggle';
+        mustBtn.setAttribute('aria-label', task.isMust
+          ? `「${task.text}」をMustから外す`
+          : `「${task.text}」をMustにする`);
+        mustBtn.setAttribute('aria-pressed', String(task.isMust));
+        mustBtn.appendChild(createTomatoIcon());
+        mustBtn.addEventListener('click', () => toggleMust(task.id));
 
         const textSpan = document.createElement('span');
         textSpan.className = 'task-text';
@@ -171,6 +209,7 @@
 
         doneBtn.addEventListener('click', () => completeTask(task.id, li));
 
+        li.appendChild(mustBtn);
         li.appendChild(textSpan);
         li.appendChild(doneBtn);
         taskList.appendChild(li);
@@ -228,7 +267,8 @@
       id: generateId(),
       text,
       createdAt: Date.now(),
-      completedAt: null
+      completedAt: null,
+      isMust: false
     };
 
     tasks.unshift(newTask);
@@ -237,6 +277,16 @@
     render();
     taskInput.value = '';
     taskInput.focus();
+  }
+
+  // Must状態を切り替える
+  function toggleMust(id) {
+    const target = tasks.find((task) => task.id === id);
+    if (!target || target.completedAt !== null) return;
+
+    target.isMust = !target.isMust;
+    saveTasks();
+    render();
   }
 
   // タスク消化（滑らかなアニメーション後に状態更新）
