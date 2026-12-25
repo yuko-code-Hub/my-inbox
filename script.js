@@ -2,7 +2,8 @@
   // localStorage の保存キー
   const STORAGE_KEYS = {
     tasks: 'minimal_inbox_tasks_v1',
-    initialized: 'minimal_inbox_initialized_v1'
+    initialized: 'minimal_inbox_initialized_v1',
+    sectionCollapsed: 'minimal_inbox_section_collapsed_v1'
   };
 
   // 初回のみ投入するサンプルタスク
@@ -14,7 +15,7 @@
   // 要素参照
   const taskForm = document.getElementById('taskForm');
   const taskInput = document.getElementById('taskInput');
-  const taskList = document.getElementById('taskList');
+  const taskSections = document.getElementById('taskSections');
   const emptyState = document.getElementById('emptyState');
   const remainingCountEl = document.getElementById('remainingCount');
   const todayDoneCountEl = document.getElementById('todayDoneCount');
@@ -37,6 +38,14 @@
   let toastTimerId = null;
   let toastHideTimerId = null;
   let latestAddedId = null;
+  let collapsedSections = {};
+  const TASK_SECTIONS = [
+    { id: 'one-day', title: '1日' },
+    { id: 'one-week', title: '1週間' },
+    { id: 'one-month', title: '1カ月' },
+    { id: 'later', title: 'それ以上' },
+    { id: 'inbox', title: '期限なし（Inbox）' }
+  ];
 
   // 一意なID生成
   function generateId() {
@@ -59,7 +68,8 @@
           text,
           createdAt: now - index * 1000,
           completedAt: null,
-          isMust: false
+          isMust: false,
+          dueDate: null
         }));
         localStorage.setItem(STORAGE_KEYS.initialized, 'true');
         saveTasks();
@@ -68,15 +78,55 @@
 
       if (raw) {
         const parsed = JSON.parse(raw);
-        tasks = Array.isArray(parsed)
-          ? parsed.map((task) => ({ ...task, isMust: task.isMust === true }))
-          : [];
+        let needsMigration = false;
+        tasks = Array.isArray(parsed) ? parsed.map((task) => {
+          const isMust = task.isMust === true;
+          const dueDate = isValidDueDate(task.dueDate) ? task.dueDate : null;
+          if (task.isMust !== isMust || task.dueDate !== dueDate) {
+            needsMigration = true;
+          }
+          return {
+            ...task,
+            isMust,
+            dueDate
+          };
+        }) : [];
+        if (needsMigration) saveTasks();
       } else {
         tasks = [];
       }
     } catch (err) {
       console.error('データの読み込みに失敗しました:', err);
       tasks = [];
+    }
+  }
+
+  // セクションの開閉状態を読み込む
+  function loadCollapsedSections() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEYS.sectionCollapsed);
+      if (!raw) return;
+
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        collapsedSections = {};
+        Object.keys(parsed).forEach((sectionId) => {
+          if (typeof parsed[sectionId] === 'boolean') {
+            collapsedSections[sectionId] = parsed[sectionId];
+          }
+        });
+      }
+    } catch (err) {
+      console.error('セクション状態の読み込みに失敗しました:', err);
+      collapsedSections = {};
+    }
+  }
+
+  function saveCollapsedSections() {
+    try {
+      localStorage.setItem(STORAGE_KEYS.sectionCollapsed, JSON.stringify(collapsedSections));
+    } catch (err) {
+      console.error('セクション状態の保存に失敗しました:', err);
     }
   }
 
@@ -100,6 +150,66 @@
       target.getMonth() === now.getMonth() &&
       target.getDate() === now.getDate()
     );
+  }
+
+  // YYYY-MM-DDをローカル時刻の日付として読み込む
+  function parseLocalDate(dateString) {
+    if (typeof dateString !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(dateString)) {
+      return null;
+    }
+
+    const [year, month, day] = dateString.split('-').map(Number);
+    const date = new Date(year, month - 1, day);
+    if (year < 100) date.setFullYear(year);
+    date.setHours(0, 0, 0, 0);
+
+    if (
+      date.getFullYear() !== year ||
+      date.getMonth() !== month - 1 ||
+      date.getDate() !== day
+    ) {
+      return null;
+    }
+    return date;
+  }
+
+  function isValidDueDate(dateString) {
+    return dateString === null || parseLocalDate(dateString) !== null;
+  }
+
+  function getTodayStart() {
+    const now = new Date();
+    return new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  }
+
+  function getDaysUntilDue(dateString) {
+    const dueDate = parseLocalDate(dateString);
+    if (!dueDate) return null;
+    return Math.round((dueDate.getTime() - getTodayStart().getTime()) / 86400000);
+  }
+
+  function getSectionId(task) {
+    if (!task.dueDate) return 'inbox';
+    const daysUntilDue = getDaysUntilDue(task.dueDate);
+    if (daysUntilDue <= 0) return 'one-day';
+    if (daysUntilDue <= 7) return 'one-week';
+    if (daysUntilDue <= 30) return 'one-month';
+    return 'later';
+  }
+
+  function formatDueDate(dateString) {
+    const date = parseLocalDate(dateString);
+    if (!date) return '';
+
+    const daysUntilDue = getDaysUntilDue(dateString);
+    const monthDay = date.getFullYear() === new Date().getFullYear()
+      ? `${date.getMonth() + 1}/${date.getDate()}`
+      : `${date.getFullYear()}/${date.getMonth() + 1}/${date.getDate()}`;
+
+    if (daysUntilDue < 0) return `期限切れ ${monthDay}`;
+    if (daysUntilDue === 0) return '今日';
+    if (daysUntilDue === 1) return '明日';
+    return monthDay;
   }
 
   // 消化時刻のフォーマット（今日なら HH:MM、別日なら M/D HH:MM）
@@ -154,67 +264,182 @@
   // 画面描画
   function render() {
     const activeTasks = tasks.filter((t) => t.completedAt === null);
-    const sortedActiveTasks = [
-      ...activeTasks.filter((task) => task.isMust),
-      ...activeTasks.filter((task) => !task.isMust)
-    ];
     const completedTasks = tasks
       .filter((t) => t.completedAt !== null)
       .sort((a, b) => b.completedAt - a.completedAt);
     const todayDoneCount = completedTasks.filter((t) => isToday(t.completedAt)).length;
 
     // カウンター更新
-    remainingCountEl.textContent = String(sortedActiveTasks.length);
+    remainingCountEl.textContent = String(activeTasks.length);
     todayDoneCountEl.textContent = String(todayDoneCount);
     completedCountEl.textContent = String(completedTasks.length);
 
-    // 未消化タスクリスト描画
-    taskList.innerHTML = '';
-    if (sortedActiveTasks.length === 0) {
-      emptyState.hidden = false;
-    } else {
-      emptyState.hidden = true;
-      sortedActiveTasks.forEach((task) => {
-        const li = document.createElement('li');
-        li.className = 'task-item';
-        li.dataset.id = task.id;
-        if (task.isMust) li.classList.add('is-must');
-        if (task.id === latestAddedId) {
-          li.classList.add('is-entering');
-        }
+    // 期限ごとに未消化タスクを振り分ける
+    const tasksBySection = {};
+    TASK_SECTIONS.forEach((section) => {
+      tasksBySection[section.id] = [];
+    });
+    activeTasks.forEach((task) => {
+      tasksBySection[getSectionId(task)].push(task);
+    });
 
-        const mustBtn = document.createElement('button');
-        mustBtn.type = 'button';
-        mustBtn.className = 'must-toggle';
-        mustBtn.setAttribute('aria-label', task.isMust
-          ? `「${task.text}」をMustから外す`
-          : `「${task.text}」をMustにする`);
-        mustBtn.setAttribute('aria-pressed', String(task.isMust));
-        mustBtn.appendChild(createTomatoIcon());
-        mustBtn.addEventListener('click', () => toggleMust(task.id));
+    taskSections.innerHTML = '';
+    taskSections.hidden = activeTasks.length === 0;
+    emptyState.hidden = activeTasks.length !== 0;
 
-        const textSpan = document.createElement('span');
-        textSpan.className = 'task-text';
-        textSpan.textContent = task.text;
+    TASK_SECTIONS.forEach((sectionConfig) => {
+      const sectionTasks = tasksBySection[sectionConfig.id]
+        .map((task, index) => ({ task, index }))
+        .sort((a, b) => {
+          const mustOrder = Number(b.task.isMust) - Number(a.task.isMust);
+          if (mustOrder !== 0) return mustOrder;
 
-        const doneBtn = document.createElement('button');
-        doneBtn.type = 'button';
-        doneBtn.className = 'complete-btn';
-        doneBtn.setAttribute('aria-label', `「${task.text}」を消化`);
-        doneBtn.appendChild(createCheckIcon());
+          const aDueDate = a.task.dueDate ? parseLocalDate(a.task.dueDate).getTime() : 0;
+          const bDueDate = b.task.dueDate ? parseLocalDate(b.task.dueDate).getTime() : 0;
+          return aDueDate - bDueDate || a.index - b.index;
+        })
+        .map(({ task }) => task);
+      const isCollapsed = Object.prototype.hasOwnProperty.call(collapsedSections, sectionConfig.id)
+        ? collapsedSections[sectionConfig.id]
+        : sectionTasks.length === 0;
 
-        const btnLabel = document.createElement('span');
-        btnLabel.textContent = '消化';
-        doneBtn.appendChild(btnLabel);
+      const sectionEl = document.createElement('section');
+      sectionEl.className = 'task-section';
+      if (sectionTasks.length === 0) sectionEl.classList.add('is-empty');
 
-        doneBtn.addEventListener('click', () => completeTask(task.id, li));
+      const panelId = `task-section-panel-${sectionConfig.id}`;
+      const toggle = document.createElement('button');
+      toggle.type = 'button';
+      toggle.className = 'task-section-toggle';
+      toggle.setAttribute('aria-expanded', String(!isCollapsed));
+      toggle.setAttribute('aria-controls', panelId);
+      toggle.setAttribute(
+        'aria-label',
+        `${sectionConfig.title}、${sectionTasks.length}件、${isCollapsed ? '展開' : '折りたたむ'}`
+      );
 
-        li.appendChild(mustBtn);
-        li.appendChild(textSpan);
-        li.appendChild(doneBtn);
-        taskList.appendChild(li);
+      const title = document.createElement('span');
+      title.className = 'task-section-title';
+      title.textContent = sectionConfig.title;
+
+      const count = document.createElement('span');
+      count.className = 'task-section-count';
+      count.textContent = String(sectionTasks.length);
+
+      const chevron = document.createElement('span');
+      chevron.className = 'task-section-chevron';
+      chevron.setAttribute('aria-hidden', 'true');
+      chevron.textContent = isCollapsed ? '▸' : '▾';
+
+      toggle.appendChild(title);
+      toggle.appendChild(count);
+      toggle.appendChild(chevron);
+      toggle.addEventListener('click', () => {
+        collapsedSections[sectionConfig.id] = !isCollapsed;
+        saveCollapsedSections();
+        render();
       });
-    }
+
+      const panel = document.createElement('div');
+      panel.className = 'task-section-panel';
+      panel.id = panelId;
+      panel.hidden = isCollapsed;
+
+      if (sectionTasks.length === 0) {
+        const noTasks = document.createElement('p');
+        noTasks.className = 'task-section-empty';
+        noTasks.textContent = 'この期間のタスクはありません。';
+        panel.appendChild(noTasks);
+      } else {
+        const list = document.createElement('ul');
+        list.className = 'task-list';
+        sectionTasks.forEach((task) => {
+          const li = document.createElement('li');
+          li.className = 'task-item';
+          li.dataset.id = task.id;
+          if (task.isMust) li.classList.add('is-must');
+          if (task.id === latestAddedId) {
+            li.classList.add('is-entering');
+          }
+
+          const mustBtn = document.createElement('button');
+          mustBtn.type = 'button';
+          mustBtn.className = 'must-toggle';
+          mustBtn.setAttribute('aria-label', task.isMust
+            ? `「${task.text}」をMustから外す`
+            : `「${task.text}」をMustにする`);
+          mustBtn.setAttribute('aria-pressed', String(task.isMust));
+          mustBtn.appendChild(createTomatoIcon());
+          mustBtn.addEventListener('click', () => toggleMust(task.id));
+
+          const details = document.createElement('div');
+          details.className = 'task-details';
+
+          const textSpan = document.createElement('span');
+          textSpan.className = 'task-text';
+          textSpan.textContent = task.text;
+
+          const deadline = document.createElement('div');
+          deadline.className = 'task-deadline';
+
+          const dateControl = document.createElement('label');
+          dateControl.className = 'due-date-control';
+
+          const dueDateLabel = document.createElement('span');
+          dueDateLabel.className = 'due-date-label';
+          dueDateLabel.textContent = task.dueDate ? formatDueDate(task.dueDate) : '＋ 期限を設定';
+          if (task.dueDate && getDaysUntilDue(task.dueDate) < 0) {
+            dueDateLabel.classList.add('is-overdue');
+          }
+
+          const dueDateInput = document.createElement('input');
+          dueDateInput.type = 'date';
+          dueDateInput.className = 'due-date-input';
+          dueDateInput.value = task.dueDate || '';
+          dueDateInput.setAttribute('aria-label', `「${task.text}」の期限を設定または変更`);
+          dueDateInput.addEventListener('change', () => setDueDate(task.id, dueDateInput.value));
+
+          dateControl.appendChild(dueDateLabel);
+          dateControl.appendChild(dueDateInput);
+          deadline.appendChild(dateControl);
+
+          if (task.dueDate) {
+            const clearDateBtn = document.createElement('button');
+            clearDateBtn.type = 'button';
+            clearDateBtn.className = 'due-date-clear';
+            clearDateBtn.textContent = '×';
+            clearDateBtn.setAttribute('aria-label', `「${task.text}」の期限をクリア`);
+            clearDateBtn.addEventListener('click', () => setDueDate(task.id, ''));
+            deadline.appendChild(clearDateBtn);
+          }
+
+          details.appendChild(textSpan);
+          details.appendChild(deadline);
+
+          const doneBtn = document.createElement('button');
+          doneBtn.type = 'button';
+          doneBtn.className = 'complete-btn';
+          doneBtn.setAttribute('aria-label', `「${task.text}」を消化`);
+          doneBtn.appendChild(createCheckIcon());
+
+          const btnLabel = document.createElement('span');
+          btnLabel.textContent = '消化';
+          doneBtn.appendChild(btnLabel);
+
+          doneBtn.addEventListener('click', () => completeTask(task.id, li));
+
+          li.appendChild(mustBtn);
+          li.appendChild(details);
+          li.appendChild(doneBtn);
+          list.appendChild(li);
+        });
+        panel.appendChild(list);
+      }
+
+      sectionEl.appendChild(toggle);
+      sectionEl.appendChild(panel);
+      taskSections.appendChild(sectionEl);
+      });
     latestAddedId = null;
 
     // 消化済みリスト描画
@@ -268,7 +493,8 @@
       text,
       createdAt: Date.now(),
       completedAt: null,
-      isMust: false
+      isMust: false,
+      dueDate: null
     };
 
     tasks.unshift(newTask);
@@ -277,6 +503,16 @@
     render();
     taskInput.value = '';
     taskInput.focus();
+  }
+
+  function setDueDate(id, dueDate) {
+    const target = tasks.find((task) => task.id === id);
+    if (!target || target.completedAt !== null) return;
+    if (dueDate && !isValidDueDate(dueDate)) return;
+
+    target.dueDate = dueDate || null;
+    saveTasks();
+    render();
   }
 
   // Must状態を切り替える
@@ -406,6 +642,7 @@
   });
 
   // 初期化
+  loadCollapsedSections();
   loadTasks();
   render();
 })();
