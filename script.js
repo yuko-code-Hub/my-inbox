@@ -54,6 +54,8 @@
   let isComposing = false;
   let isCompletedOpen = false;
   let lastCompletedId = null;
+  let lastSpawnedTaskId = null;
+  let lastCompletedLink = null;
   let toastTimerId = null;
   let toastHideTimerId = null;
   let latestAddedId = null;
@@ -97,7 +99,8 @@
           dueDate: null,
           sourceLabel: null,
           sourceGoalType: null,
-          sourceGoalId: null
+          sourceGoalId: null,
+          repeat: 'none'
         }));
         localStorage.setItem(STORAGE_KEYS.initialized, 'true');
         saveTasks();
@@ -111,6 +114,7 @@
           const isMust = task.isMust === true;
           const dueDate = isValidDueDate(task.dueDate) ? task.dueDate : null;
           const sourceLabel = typeof task.sourceLabel === 'string' ? task.sourceLabel : null;
+          const repeat = task.repeat === 'daily' || task.repeat === 'weekly' ? task.repeat : 'none';
           let sourceGoalType = task.sourceGoalType === 'small' || task.sourceGoalType === 'wishlist'
             ? task.sourceGoalType
             : null;
@@ -123,7 +127,8 @@
             task.dueDate !== dueDate ||
             task.sourceLabel !== sourceLabel ||
             task.sourceGoalType !== sourceGoalType ||
-            task.sourceGoalId !== sourceGoalId
+            task.sourceGoalId !== sourceGoalId ||
+            task.repeat !== repeat
           ) {
             needsMigration = true;
           }
@@ -133,7 +138,8 @@
             dueDate,
             sourceLabel,
             sourceGoalType,
-            sourceGoalId
+            sourceGoalId,
+            repeat
           };
         }) : [];
         if (needsMigration) saveTasks();
@@ -381,10 +387,13 @@
   }
 
   function getLocalDateString() {
-    const now = new Date();
-    const year = now.getFullYear();
-    const month = String(now.getMonth() + 1).padStart(2, '0');
-    const day = String(now.getDate()).padStart(2, '0');
+    return formatLocalDateString(new Date());
+  }
+
+  function formatLocalDateString(date) {
+    const year = date.getFullYear();
+    const month = String(date.getMonth() + 1).padStart(2, '0');
+    const day = String(date.getDate()).padStart(2, '0');
     return `${year}-${month}-${day}`;
   }
 
@@ -576,6 +585,25 @@
           dateControl.appendChild(dueDateLabel);
           dateControl.appendChild(dueDateInput);
           deadline.appendChild(dateControl);
+
+          const repeatButton = document.createElement('button');
+          repeatButton.type = 'button';
+          repeatButton.className = 'repeat-toggle';
+          repeatButton.textContent = task.repeat === 'daily'
+            ? '↻ 毎日'
+            : task.repeat === 'weekly'
+              ? '↻ 毎週'
+              : '↻';
+          repeatButton.setAttribute(
+            'aria-label',
+            `繰り返し設定：${task.repeat === 'daily' ? '毎日' : task.repeat === 'weekly' ? '毎週' : 'なし'}`
+          );
+          repeatButton.setAttribute('aria-pressed', String(task.repeat !== 'none'));
+          repeatButton.addEventListener('click', (event) => {
+            event.stopPropagation();
+            toggleRepeat(task.id);
+          });
+          deadline.appendChild(repeatButton);
 
           if (task.dueDate !== getLocalDateString()) {
             const todayBtn = document.createElement('button');
@@ -934,7 +962,8 @@
         dueDate,
         sourceLabel,
         sourceGoalType: itemType,
-        sourceGoalId: item.id
+        sourceGoalId: item.id,
+        repeat: 'none'
       });
       openTaskPickerId = null;
       saveTasks();
@@ -1225,7 +1254,8 @@
       dueDate: null,
       sourceLabel: null,
       sourceGoalType: null,
-      sourceGoalId: null
+      sourceGoalId: null,
+      repeat: 'none'
     };
 
     tasks.unshift(newTask);
@@ -1244,6 +1274,24 @@
     target.dueDate = dueDate || null;
     saveTasks();
     render();
+  }
+
+  function toggleRepeat(id) {
+    const target = tasks.find((task) => task.id === id);
+    if (!target || target.completedAt !== null) return;
+
+    const repeatOptions = ['none', 'daily', 'weekly'];
+    const currentIndex = repeatOptions.indexOf(target.repeat);
+    target.repeat = repeatOptions[(currentIndex + 1) % repeatOptions.length];
+    saveTasks();
+    render();
+  }
+
+  function getNextRepeatDate(repeat) {
+    const nextDate = new Date();
+    nextDate.setHours(0, 0, 0, 0);
+    nextDate.setDate(nextDate.getDate() + (repeat === 'daily' ? 1 : 7));
+    return formatLocalDateString(nextDate);
   }
 
   // Must状態を切り替える
@@ -1271,22 +1319,75 @@
 
     setTimeout(() => {
       if (target.completedAt !== null) return;
+      const isRecurring = target.repeat === 'daily' || target.repeat === 'weekly';
+      const linkedGoal = isRecurring && target.sourceGoalType && target.sourceGoalId
+        ? {
+          sourceGoalType: target.sourceGoalType,
+          sourceGoalId: target.sourceGoalId,
+          sourceLabel: target.sourceLabel
+        }
+        : null;
       target.completedAt = Date.now();
       lastCompletedId = target.id;
-      const linkedGoalChanged = setLinkedGoalDone(target, true);
+      lastSpawnedTaskId = null;
+      lastCompletedLink = linkedGoal;
+      if (linkedGoal) {
+        target.sourceGoalType = null;
+        target.sourceGoalId = null;
+      }
+      const linkedGoalChanged = isRecurring ? false : setLinkedGoalDone(target, true);
+      let toastText = '消化しました';
+
+      if (isRecurring) {
+        const spawnedTask = {
+          id: generateId(),
+          text: target.text,
+          createdAt: Date.now(),
+          completedAt: null,
+          isMust: target.isMust,
+          dueDate: getNextRepeatDate(target.repeat),
+          sourceLabel: linkedGoal ? linkedGoal.sourceLabel : null,
+          sourceGoalType: linkedGoal ? linkedGoal.sourceGoalType : null,
+          sourceGoalId: linkedGoal ? linkedGoal.sourceGoalId : null,
+          repeat: target.repeat
+        };
+        tasks.unshift(spawnedTask);
+        lastSpawnedTaskId = spawnedTask.id;
+        toastText = linkedGoal
+          ? target.repeat === 'daily'
+            ? '完了・目標は継続（次回は明日）'
+            : '完了・目標は継続（次回は来週）'
+          : target.repeat === 'daily'
+            ? '完了しました（次回を明日に追加）'
+            : '完了しました（次回を来週に追加）';
+      }
+
       saveTasks();
       if (linkedGoalChanged) saveGoals();
       render();
-      showToast('消化しました');
+      showToast(toastText);
     }, 320);
   }
 
   // 消化済みからInboxへ戻す
-  function restoreTask(id) {
+  function restoreTask(id, undoInfo) {
+    const spawnedTaskId = undoInfo && undoInfo.spawnedTaskId;
+    if (spawnedTaskId) {
+      const spawnedIndex = tasks.findIndex((task) =>
+        task.id === spawnedTaskId && task.completedAt === null
+      );
+      if (spawnedIndex !== -1) tasks.splice(spawnedIndex, 1);
+    }
+
     const index = tasks.findIndex((t) => t.id === id);
     if (index === -1) return;
 
     const [restored] = tasks.splice(index, 1);
+    if (undoInfo && undoInfo.sourceGoalType && undoInfo.sourceGoalId) {
+      restored.sourceGoalType = undoInfo.sourceGoalType;
+      restored.sourceGoalId = undoInfo.sourceGoalId;
+      restored.sourceLabel = undoInfo.sourceLabel;
+    }
     restored.completedAt = null;
     tasks.unshift(restored);
     latestAddedId = restored.id;
@@ -1335,6 +1436,8 @@
     toastHideTimerId = setTimeout(() => {
       toast.hidden = true;
       lastCompletedId = null;
+      lastSpawnedTaskId = null;
+      lastCompletedLink = null;
     }, 220);
   }
 
@@ -1401,8 +1504,14 @@
   toastUndoBtn.addEventListener('click', () => {
     if (!lastCompletedId) return;
     const targetId = lastCompletedId;
+    const undoInfo = {
+      spawnedTaskId: lastSpawnedTaskId,
+      sourceGoalType: lastCompletedLink && lastCompletedLink.sourceGoalType,
+      sourceGoalId: lastCompletedLink && lastCompletedLink.sourceGoalId,
+      sourceLabel: lastCompletedLink && lastCompletedLink.sourceLabel
+    };
     hideToast();
-    restoreTask(targetId);
+    restoreTask(targetId, undoInfo);
   });
 
   // 初期化
