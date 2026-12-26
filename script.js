@@ -212,6 +212,14 @@
     return monthDay;
   }
 
+  function getLocalDateString() {
+    const now = new Date();
+    const year = now.getFullYear();
+    const month = String(now.getMonth() + 1).padStart(2, '0');
+    const day = String(now.getDate()).padStart(2, '0');
+    return `${year}-${month}-${day}`;
+  }
+
   // 消化時刻のフォーマット（今日なら HH:MM、別日なら M/D HH:MM）
   function formatCompletedTime(timestamp) {
     if (!timestamp) return '';
@@ -375,9 +383,7 @@
           const details = document.createElement('div');
           details.className = 'task-details';
 
-          const textSpan = document.createElement('span');
-          textSpan.className = 'task-text';
-          textSpan.textContent = task.text;
+          const textSpan = createTaskText(task);
 
           const deadline = document.createElement('div');
           deadline.className = 'task-deadline';
@@ -403,6 +409,19 @@
           dateControl.appendChild(dueDateInput);
           deadline.appendChild(dateControl);
 
+          if (task.dueDate !== getLocalDateString()) {
+            const todayBtn = document.createElement('button');
+            todayBtn.type = 'button';
+            todayBtn.className = 'today-btn';
+            todayBtn.textContent = 'Today';
+            todayBtn.setAttribute('aria-label', `「${task.text}」の期限を今日にする`);
+            todayBtn.addEventListener('click', (event) => {
+              event.stopPropagation();
+              setDueDate(task.id, getLocalDateString());
+            });
+            deadline.appendChild(todayBtn);
+          }
+
           if (task.dueDate) {
             const clearDateBtn = document.createElement('button');
             clearDateBtn.type = 'button';
@@ -419,12 +438,8 @@
           const doneBtn = document.createElement('button');
           doneBtn.type = 'button';
           doneBtn.className = 'complete-btn';
-          doneBtn.setAttribute('aria-label', `「${task.text}」を消化`);
+          doneBtn.setAttribute('aria-label', '完了');
           doneBtn.appendChild(createCheckIcon());
-
-          const btnLabel = document.createElement('span');
-          btnLabel.textContent = '消化';
-          doneBtn.appendChild(btnLabel);
 
           doneBtn.addEventListener('click', () => completeTask(task.id, li));
 
@@ -481,6 +496,67 @@
         completedList.appendChild(li);
       });
     }
+  }
+
+  function createTaskText(task) {
+    const textSpan = document.createElement('span');
+    textSpan.className = 'task-text';
+    textSpan.textContent = task.text;
+    textSpan.tabIndex = 0;
+    textSpan.setAttribute('role', 'button');
+    textSpan.setAttribute('aria-label', `タスク内容を編集: ${task.text}`);
+    textSpan.addEventListener('click', () => startEditingTask(task.id));
+    textSpan.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        startEditingTask(task.id);
+      }
+    });
+    return textSpan;
+  }
+
+  function startEditingTask(id) {
+    const target = tasks.find((task) => task.id === id);
+    if (!target || target.completedAt !== null) return;
+
+    const listItem = Array.from(taskSections.querySelectorAll('.task-item'))
+      .find((item) => item.dataset.id === id);
+    const textSpan = listItem && listItem.querySelector('.task-text');
+    if (!textSpan || textSpan.tagName === 'INPUT') return;
+
+    const editor = document.createElement('input');
+    editor.type = 'text';
+    editor.className = 'task-text-editor';
+    editor.value = target.text;
+    editor.setAttribute('aria-label', `「${target.text}」のタスク内容を編集`);
+    textSpan.replaceWith(editor);
+    editor.focus();
+    editor.select();
+
+    let finished = false;
+    const finishEditing = (saveChanges) => {
+      if (finished) return;
+      finished = true;
+
+      if (saveChanges) {
+        const updatedText = editor.value.trim();
+        if (updatedText) target.text = updatedText;
+        saveTasks();
+      }
+      editor.replaceWith(createTaskText(target));
+    };
+
+    editor.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') {
+        if (event.isComposing || event.keyCode === 229) return;
+        event.preventDefault();
+        finishEditing(true);
+      } else if (event.key === 'Escape') {
+        event.preventDefault();
+        finishEditing(false);
+      }
+    });
+    editor.addEventListener('blur', () => finishEditing(true));
   }
 
   // タスク追加（先頭に挿入）
