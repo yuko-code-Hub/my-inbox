@@ -18,6 +18,12 @@
       </div>
     </header>
 
+    <div class="view-tabs" role="tablist" aria-label="画面切り替え">
+      <button type="button" class="view-tab is-active" id="tasksTab" role="tab" aria-selected="true" aria-controls="taskView">タスク</button>
+      <button type="button" class="view-tab" id="goalsTab" role="tab" aria-selected="false" aria-controls="goalsView">目標</button>
+    </div>
+
+    <div class="view-panel" id="taskView" role="tabpanel" aria-labelledby="tasksTab">
     <!-- タスク追加バー -->
     <form class="input-bar" id="taskForm" autocomplete="off">
       <input
@@ -77,6 +83,33 @@
         </div>
       </div>
     </section>
+    </div>
+
+    <section class="goals-view" id="goalsView" role="tabpanel" aria-labelledby="goalsTab" hidden>
+      <form class="goal-add-form goal-add-form--big" id="bigGoalForm" autocomplete="off">
+        <input type="text" class="goal-add-input" id="bigGoalInput" placeholder="大目標を追加..." aria-label="大目標" enterkeyhint="done">
+        <button type="submit" class="goal-add-submit">＋ 大目標を追加</button>
+      </form>
+
+      <ul class="big-goal-list" id="bigGoalList"></ul>
+      <p class="goals-empty" id="bigGoalsEmpty" hidden>大目標はまだありません。</p>
+
+      <section class="wishlist-section" aria-label="やりたいこと">
+        <button type="button" class="wishlist-toggle" id="wishlistToggle" aria-expanded="true" aria-controls="wishlistPanel">
+          <span class="wishlist-heading">やりたいこと</span>
+          <span class="wishlist-count" id="wishlistCount">0 / 0</span>
+          <span class="wishlist-chevron" id="wishlistChevron" aria-hidden="true">▾</span>
+        </button>
+        <div class="wishlist-panel" id="wishlistPanel">
+          <form class="goal-add-form" id="wishlistForm" autocomplete="off">
+            <input type="text" class="goal-add-input" id="wishlistInput" placeholder="やりたいことを追加..." aria-label="やりたいこと" enterkeyhint="done">
+            <button type="submit" class="goal-add-submit" aria-label="やりたいことを追加">追加</button>
+          </form>
+          <ul class="wishlist-list" id="wishlistList"></ul>
+          <p class="goals-empty" id="wishlistEmpty" hidden>やりたいことはまだありません。</p>
+        </div>
+      </section>
+    </section>
   </main>
 
   <!-- トースト通知 -->
@@ -85,6 +118,10 @@
       <span id="toastMessage">消化しました</span>
       <button type="button" class="toast-undo-btn" id="toastUndoBtn">元に戻す</button>
     </div>
+  </div>
+
+  <div class="goal-toast-region" aria-live="polite" aria-atomic="true">
+    <div class="goal-toast" id="goalToast" hidden>タスクに追加しました</div>
   </div>
 
   <script src="script.js"></script>

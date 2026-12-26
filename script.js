@@ -3,7 +3,9 @@
   const STORAGE_KEYS = {
     tasks: 'minimal_inbox_tasks_v1',
     initialized: 'minimal_inbox_initialized_v1',
-    sectionCollapsed: 'minimal_inbox_section_collapsed_v1'
+    sectionCollapsed: 'minimal_inbox_section_collapsed_v1',
+    goals: 'my-inbox-goals-v1',
+    selectedTab: 'my-inbox-selected-tab-v1'
   };
 
   // 初回のみ投入するサンプルタスク
@@ -16,6 +18,22 @@
   const taskForm = document.getElementById('taskForm');
   const taskInput = document.getElementById('taskInput');
   const taskSections = document.getElementById('taskSections');
+  const taskView = document.getElementById('taskView');
+  const goalsView = document.getElementById('goalsView');
+  const tasksTab = document.getElementById('tasksTab');
+  const goalsTab = document.getElementById('goalsTab');
+  const bigGoalForm = document.getElementById('bigGoalForm');
+  const bigGoalInput = document.getElementById('bigGoalInput');
+  const bigGoalList = document.getElementById('bigGoalList');
+  const bigGoalsEmpty = document.getElementById('bigGoalsEmpty');
+  const wishlistToggle = document.getElementById('wishlistToggle');
+  const wishlistCount = document.getElementById('wishlistCount');
+  const wishlistChevron = document.getElementById('wishlistChevron');
+  const wishlistPanel = document.getElementById('wishlistPanel');
+  const wishlistForm = document.getElementById('wishlistForm');
+  const wishlistInput = document.getElementById('wishlistInput');
+  const wishlistList = document.getElementById('wishlistList');
+  const wishlistEmpty = document.getElementById('wishlistEmpty');
   const emptyState = document.getElementById('emptyState');
   const remainingCountEl = document.getElementById('remainingCount');
   const todayDoneCountEl = document.getElementById('todayDoneCount');
@@ -29,6 +47,7 @@
   const toast = document.getElementById('toast');
   const toastMessage = document.getElementById('toastMessage');
   const toastUndoBtn = document.getElementById('toastUndoBtn');
+  const goalToast = document.getElementById('goalToast');
 
   // アプリ状態
   let tasks = [];
@@ -38,6 +57,12 @@
   let toastTimerId = null;
   let toastHideTimerId = null;
   let latestAddedId = null;
+  let goals = { bigGoals: [], wishlist: [], wishlistCollapsed: false };
+  let selectedTab = 'tasks';
+  let openGoalAdd = null;
+  let openTaskPickerId = null;
+  let goalToastTimerId = null;
+  let goalToastHideTimerId = null;
   let collapsedSections = {};
   const TASK_SECTIONS = [
     { id: 'one-day', title: '1日' },
@@ -69,7 +94,10 @@
           createdAt: now - index * 1000,
           completedAt: null,
           isMust: false,
-          dueDate: null
+          dueDate: null,
+          sourceLabel: null,
+          sourceGoalType: null,
+          sourceGoalId: null
         }));
         localStorage.setItem(STORAGE_KEYS.initialized, 'true');
         saveTasks();
@@ -82,13 +110,30 @@
         tasks = Array.isArray(parsed) ? parsed.map((task) => {
           const isMust = task.isMust === true;
           const dueDate = isValidDueDate(task.dueDate) ? task.dueDate : null;
-          if (task.isMust !== isMust || task.dueDate !== dueDate) {
+          const sourceLabel = typeof task.sourceLabel === 'string' ? task.sourceLabel : null;
+          let sourceGoalType = task.sourceGoalType === 'small' || task.sourceGoalType === 'wishlist'
+            ? task.sourceGoalType
+            : null;
+          let sourceGoalId = sourceGoalType && typeof task.sourceGoalId === 'string' && task.sourceGoalId
+            ? task.sourceGoalId
+            : null;
+          if (!sourceGoalId) sourceGoalType = null;
+          if (
+            task.isMust !== isMust ||
+            task.dueDate !== dueDate ||
+            task.sourceLabel !== sourceLabel ||
+            task.sourceGoalType !== sourceGoalType ||
+            task.sourceGoalId !== sourceGoalId
+          ) {
             needsMigration = true;
           }
           return {
             ...task,
             isMust,
-            dueDate
+            dueDate,
+            sourceLabel,
+            sourceGoalType,
+            sourceGoalId
           };
         }) : [];
         if (needsMigration) saveTasks();
@@ -127,6 +172,129 @@
       localStorage.setItem(STORAGE_KEYS.sectionCollapsed, JSON.stringify(collapsedSections));
     } catch (err) {
       console.error('セクション状態の保存に失敗しました:', err);
+    }
+  }
+
+  function normalizeSmallGoals(items) {
+    if (!Array.isArray(items)) return [];
+    return items
+      .filter((item) => item && typeof item === 'object' && !Array.isArray(item))
+      .map((item) => ({
+        id: typeof item.id === 'string' ? item.id : generateId(),
+        title: typeof item.title === 'string' ? item.title : '',
+        done: item.done === true
+      }));
+  }
+
+  function normalizeBigGoals(items) {
+    if (!Array.isArray(items)) return [];
+    return items
+      .filter((item) => item && typeof item === 'object' && !Array.isArray(item))
+      .map((bigGoal) => ({
+        id: typeof bigGoal.id === 'string' ? bigGoal.id : generateId(),
+        title: typeof bigGoal.title === 'string' ? bigGoal.title : '',
+        collapsed: bigGoal.collapsed === true,
+        midGoals: Array.isArray(bigGoal.midGoals)
+          ? bigGoal.midGoals
+            .filter((midGoal) => midGoal && typeof midGoal === 'object' && !Array.isArray(midGoal))
+            .map((midGoal) => ({
+              id: typeof midGoal.id === 'string' ? midGoal.id : generateId(),
+              title: typeof midGoal.title === 'string' ? midGoal.title : '',
+              collapsed: midGoal.collapsed === true,
+              smallGoals: normalizeSmallGoals(midGoal.smallGoals)
+            }))
+          : []
+      }));
+  }
+
+  function loadGoals() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEYS.goals);
+      if (!raw) return;
+
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return;
+      goals = {
+        bigGoals: normalizeBigGoals(parsed.bigGoals),
+        wishlist: normalizeSmallGoals(parsed.wishlist),
+        wishlistCollapsed: parsed.wishlistCollapsed === true
+      };
+    } catch (err) {
+      console.error('目標データの読み込みに失敗しました:', err);
+      goals = { bigGoals: [], wishlist: [], wishlistCollapsed: false };
+    }
+  }
+
+  function saveGoals() {
+    try {
+      localStorage.setItem(STORAGE_KEYS.goals, JSON.stringify(goals));
+    } catch (err) {
+      console.error('目標データの保存に失敗しました:', err);
+    }
+  }
+
+  function getLinkedTasks(sourceGoalType, sourceGoalId) {
+    if (!sourceGoalType || !sourceGoalId) return [];
+    return tasks.filter((task) =>
+      task.sourceGoalType === sourceGoalType && task.sourceGoalId === sourceGoalId
+    );
+  }
+
+  function findGoal(sourceGoalType, sourceGoalId) {
+    if (sourceGoalType === 'wishlist') {
+      return goals.wishlist.find((item) => item.id === sourceGoalId) || null;
+    }
+    if (sourceGoalType !== 'small') return null;
+
+    for (const bigGoal of goals.bigGoals) {
+      for (const midGoal of bigGoal.midGoals) {
+        const smallGoal = midGoal.smallGoals.find((item) => item.id === sourceGoalId);
+        if (smallGoal) return smallGoal;
+      }
+    }
+    return null;
+  }
+
+  function setLinkedGoalDone(task, done) {
+    const goal = findGoal(task.sourceGoalType, task.sourceGoalId);
+    if (!goal || goal.done === done) return false;
+    goal.done = done;
+    return true;
+  }
+
+  function detachGoalLink(sourceGoalType, sourceGoalId) {
+    let changed = false;
+    tasks.forEach((task) => {
+      if (task.sourceGoalType === sourceGoalType && task.sourceGoalId === sourceGoalId) {
+        task.sourceGoalType = null;
+        task.sourceGoalId = null;
+        changed = true;
+      }
+    });
+    return changed;
+  }
+
+  function loadSelectedTab() {
+    try {
+      selectedTab = localStorage.getItem(STORAGE_KEYS.selectedTab) === 'goals' ? 'goals' : 'tasks';
+    } catch (err) {
+      console.error('選択中の画面の読み込みに失敗しました:', err);
+      selectedTab = 'tasks';
+    }
+  }
+
+  function setSelectedTab(tab) {
+    selectedTab = tab;
+    taskView.hidden = tab !== 'tasks';
+    goalsView.hidden = tab !== 'goals';
+    tasksTab.classList.toggle('is-active', tab === 'tasks');
+    goalsTab.classList.toggle('is-active', tab === 'goals');
+    tasksTab.setAttribute('aria-selected', String(tab === 'tasks'));
+    goalsTab.setAttribute('aria-selected', String(tab === 'goals'));
+    try {
+      localStorage.setItem(STORAGE_KEYS.selectedTab, tab);
+    } catch (err) {
+      console.error('選択中の画面の保存に失敗しました:', err);
     }
   }
 
@@ -432,6 +600,14 @@
             deadline.appendChild(clearDateBtn);
           }
 
+          if (task.sourceLabel) {
+            const sourceTag = document.createElement('span');
+            sourceTag.className = 'source-label-tag';
+            sourceTag.textContent = task.sourceLabel;
+            sourceTag.title = task.sourceLabel;
+            deadline.appendChild(sourceTag);
+          }
+
           details.appendChild(textSpan);
           details.appendChild(deadline);
 
@@ -496,6 +672,482 @@
         completedList.appendChild(li);
       });
     }
+    renderGoals();
+  }
+
+  function createGoalTitle(goal, className) {
+    const title = document.createElement('span');
+    title.className = className;
+    title.textContent = goal.title;
+    title.tabIndex = 0;
+    title.setAttribute('role', 'button');
+    title.setAttribute('aria-label', `目標を編集: ${goal.title}`);
+    title.addEventListener('click', () => startEditingGoal(goal, className, title));
+    title.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' || event.key === ' ') {
+        event.preventDefault();
+        startEditingGoal(goal, className, title);
+      }
+    });
+    return title;
+  }
+
+  function startEditingGoal(goal, className, title) {
+    if (!title || title.tagName === 'INPUT') return;
+
+    const editor = document.createElement('input');
+    editor.type = 'text';
+    editor.className = 'goal-title-editor';
+    editor.value = goal.title;
+    editor.setAttribute('aria-label', `目標タイトルを編集: ${goal.title}`);
+    title.replaceWith(editor);
+    editor.focus();
+    editor.select();
+
+    let finished = false;
+    const finish = (saveChanges) => {
+      if (finished) return;
+      finished = true;
+      if (saveChanges) {
+        const updatedTitle = editor.value.trim();
+        if (updatedTitle) {
+          goal.title = updatedTitle;
+          saveGoals();
+        }
+      }
+      editor.replaceWith(createGoalTitle(goal, className));
+    };
+
+    editor.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') {
+        if (event.isComposing || event.keyCode === 229) return;
+        event.preventDefault();
+        finish(true);
+      } else if (event.key === 'Escape') {
+        event.preventDefault();
+        finish(false);
+      }
+    });
+    editor.addEventListener('blur', () => finish(true));
+  }
+
+  function createGoalAddForm(placeholder, buttonText, onAdd, className) {
+    const form = document.createElement('form');
+    form.className = `goal-add-form ${className || ''}`.trim();
+    form.autocomplete = 'off';
+
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.className = 'goal-add-input';
+    input.placeholder = placeholder;
+    input.setAttribute('aria-label', placeholder.replace('...', ''));
+    input.setAttribute('enterkeyhint', 'done');
+
+    const button = document.createElement('button');
+    button.type = 'submit';
+    button.className = 'goal-add-submit';
+    button.textContent = buttonText;
+
+    bindGoalInputForm(form, input, onAdd);
+
+    form.appendChild(input);
+    form.appendChild(button);
+    return form;
+  }
+
+  function bindGoalInputForm(form, input, onAdd) {
+    let isComposingInput = false;
+    input.addEventListener('compositionstart', () => {
+      isComposingInput = true;
+    });
+    input.addEventListener('compositionend', () => {
+      isComposingInput = false;
+    });
+    input.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter' && (isComposingInput || event.isComposing || event.keyCode === 229)) {
+        event.preventDefault();
+      }
+    });
+    form.addEventListener('submit', (event) => {
+      event.preventDefault();
+      if (isComposingInput) return;
+      const title = input.value.trim();
+      if (title) onAdd(title);
+    });
+  }
+
+  function createGoalProgress(done, total) {
+    const progress = document.createElement('div');
+    progress.className = 'goal-progress';
+    progress.setAttribute('aria-label', `小目標 ${done}/${total} 件完了`);
+
+    const count = document.createElement('span');
+    count.className = 'goal-progress-count';
+    count.textContent = `${done}/${total}`;
+
+    const track = document.createElement('span');
+    track.className = 'goal-progress-track';
+    track.setAttribute('aria-hidden', 'true');
+
+    const fill = document.createElement('span');
+    fill.className = 'goal-progress-fill';
+    fill.style.width = total === 0 ? '0%' : `${(done / total) * 100}%`;
+    track.appendChild(fill);
+
+    progress.appendChild(count);
+    progress.appendChild(track);
+    return progress;
+  }
+
+  function createGoalAction(text, className, onClick, ariaLabel) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = className;
+    button.textContent = text;
+    if (ariaLabel) button.setAttribute('aria-label', ariaLabel);
+    button.addEventListener('click', onClick);
+    return button;
+  }
+
+  function createGoalCollapseButton(collapsed, label, onClick) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'goal-collapse-btn';
+    button.textContent = collapsed ? '▸' : '▾';
+    button.setAttribute('aria-label', `${label}を${collapsed ? '展開' : '折りたたむ'}`);
+    button.setAttribute('aria-expanded', String(!collapsed));
+    button.addEventListener('click', onClick);
+    return button;
+  }
+
+  function createGoalItem(item, sourceLabel, itemType) {
+    const li = document.createElement('li');
+    li.className = 'goal-list-item';
+
+    const row = document.createElement('div');
+    row.className = 'goal-item-row';
+
+    const check = document.createElement('button');
+    check.type = 'button';
+    check.className = 'goal-check-btn';
+    check.textContent = item.done ? '✓' : '';
+    check.setAttribute('aria-label', item.done ? '未完了に戻す' : '完了にする');
+    check.setAttribute('aria-pressed', String(item.done));
+    check.addEventListener('click', () => {
+      const nextDone = !item.done;
+      item.done = nextDone;
+      let linkedTaskChanged = false;
+      getLinkedTasks(itemType, item.id).forEach((task) => {
+        if (nextDone && task.completedAt === null) {
+          task.completedAt = Date.now();
+          linkedTaskChanged = true;
+        } else if (!nextDone && task.completedAt !== null) {
+          const taskIndex = tasks.indexOf(task);
+          if (taskIndex !== -1) tasks.splice(taskIndex, 1);
+          task.completedAt = null;
+          tasks.unshift(task);
+          linkedTaskChanged = true;
+          if (lastCompletedId === task.id) hideToast();
+        }
+      });
+      saveGoals();
+      if (linkedTaskChanged) saveTasks();
+      renderGoals();
+      if (linkedTaskChanged) render();
+    });
+
+    const title = createGoalTitle(item, item.done ? 'goal-item-title is-done' : 'goal-item-title');
+
+    const linkedTasks = getLinkedTasks(itemType, item.id);
+    const hasActiveTask = linkedTasks.some((task) => task.completedAt === null);
+    const hasCompletedTask = linkedTasks.some((task) => task.completedAt !== null);
+    const taskButtonLabel = hasActiveTask
+      ? '追加済み'
+      : hasCompletedTask && item.done
+        ? '完了済み'
+        : hasCompletedTask
+          ? '追加済み'
+          : '＋タスク';
+    const taskButton = createGoalAction(taskButtonLabel, 'goal-send-btn', () => {
+      if (getLinkedTasks(itemType, item.id).length > 0) return;
+      openTaskPickerId = openTaskPickerId === `${itemType}:${item.id}`
+        ? null
+        : `${itemType}:${item.id}`;
+      renderGoals();
+    }, taskButtonLabel === '＋タスク' ? 'この項目からタスクを追加' : `この項目は${taskButtonLabel}`);
+    taskButton.disabled = linkedTasks.length > 0;
+    if (taskButton.disabled) taskButton.classList.add('is-linked');
+
+    const deleteButton = createGoalAction('×', 'goal-delete-btn', () => {
+      const label = itemType === 'wishlist' ? 'やりたいこと' : '小目標';
+      if (!window.confirm(`この${label}を削除しますか？`)) return;
+      const detached = detachGoalLink(itemType, item.id);
+      if (itemType === 'wishlist') {
+        goals.wishlist = goals.wishlist.filter((goal) => goal.id !== item.id);
+      } else {
+        goals.bigGoals.forEach((bigGoal) => {
+          bigGoal.midGoals.forEach((midGoal) => {
+            midGoal.smallGoals = midGoal.smallGoals.filter((goal) => goal.id !== item.id);
+          });
+        });
+      }
+      if (openTaskPickerId === `${itemType}:${item.id}`) openTaskPickerId = null;
+      if (detached) saveTasks();
+      saveGoals();
+      renderGoals();
+    }, '削除');
+
+    row.appendChild(check);
+    row.appendChild(title);
+    row.appendChild(taskButton);
+    row.appendChild(deleteButton);
+    li.appendChild(row);
+
+    if (openTaskPickerId === `${itemType}:${item.id}`) {
+      li.appendChild(createTaskPicker(item, sourceLabel, itemType));
+    }
+    return li;
+  }
+
+  function createTaskPicker(item, sourceLabel, itemType) {
+    const picker = document.createElement('div');
+    picker.className = 'goal-task-picker';
+
+    const addTask = (dueDate) => {
+      const text = item.title.trim();
+      if (!text || getLinkedTasks(itemType, item.id).length > 0) return;
+      const currentGoal = findGoal(itemType, item.id);
+      if (!currentGoal) {
+        openTaskPickerId = null;
+        renderGoals();
+        return;
+      }
+
+      const goalWasDone = currentGoal.done;
+      currentGoal.done = false;
+      tasks.unshift({
+        id: generateId(),
+        text,
+        createdAt: Date.now(),
+        completedAt: null,
+        isMust: false,
+        dueDate,
+        sourceLabel,
+        sourceGoalType: itemType,
+        sourceGoalId: item.id
+      });
+      openTaskPickerId = null;
+      saveTasks();
+      if (goalWasDone) saveGoals();
+      render();
+      showGoalToast('タスクに追加しました');
+    };
+
+    const todayButton = createGoalAction('今日', 'goal-picker-btn', () => {
+      addTask(getLocalDateString());
+    });
+    const noDateButton = createGoalAction('期限なし', 'goal-picker-btn', () => {
+      addTask(null);
+    });
+
+    const dateControl = document.createElement('label');
+    dateControl.className = 'due-date-control goal-date-control';
+    const dateLabel = document.createElement('span');
+    dateLabel.className = 'due-date-label';
+    dateLabel.textContent = '日付を選ぶ';
+    const dateInput = document.createElement('input');
+    dateInput.type = 'date';
+    dateInput.className = 'due-date-input';
+    dateInput.setAttribute('aria-label', 'タスクの期限を選んで追加');
+    dateInput.addEventListener('change', () => {
+      if (dateInput.value && isValidDueDate(dateInput.value)) addTask(dateInput.value);
+    });
+    dateControl.appendChild(dateLabel);
+    dateControl.appendChild(dateInput);
+
+    picker.appendChild(todayButton);
+    picker.appendChild(noDateButton);
+    picker.appendChild(dateControl);
+    return picker;
+  }
+
+  function renderGoals() {
+    bigGoalList.innerHTML = '';
+    bigGoalsEmpty.hidden = goals.bigGoals.length > 0;
+
+    goals.bigGoals.forEach((bigGoal) => {
+      const bigItem = document.createElement('li');
+      bigItem.className = 'big-goal-card';
+      const allSmallGoals = [];
+      bigGoal.midGoals.forEach((midGoal) => {
+        midGoal.smallGoals.forEach((smallGoal) => allSmallGoals.push(smallGoal));
+      });
+      const doneCount = allSmallGoals.filter((smallGoal) => smallGoal.done).length;
+
+      const header = document.createElement('div');
+      header.className = 'goal-card-header';
+      const main = document.createElement('div');
+      main.className = 'goal-heading-main';
+      const collapse = createGoalCollapseButton(bigGoal.collapsed, '大目標', () => {
+        bigGoal.collapsed = !bigGoal.collapsed;
+        saveGoals();
+        renderGoals();
+      });
+      const title = createGoalTitle(bigGoal, 'big-goal-title');
+      const progress = createGoalProgress(doneCount, allSmallGoals.length);
+      main.appendChild(collapse);
+      main.appendChild(title);
+      main.appendChild(progress);
+
+      const actions = document.createElement('div');
+      actions.className = 'goal-actions';
+      actions.appendChild(createGoalAction('＋中目標', 'goal-add-child-btn', () => {
+        openGoalAdd = openGoalAdd && openGoalAdd.type === 'mid' && openGoalAdd.parentId === bigGoal.id
+          ? null
+          : { type: 'mid', parentId: bigGoal.id };
+        renderGoals();
+        if (openGoalAdd) goalsView.querySelector('.goal-add-form--inline input').focus();
+      }));
+      actions.appendChild(createGoalAction('×', 'goal-delete-btn', () => {
+        if (bigGoal.midGoals.length > 0 && !window.confirm('中目標と小目標も含めて削除しますか？')) return;
+        let detached = false;
+        bigGoal.midGoals.forEach((midGoal) => {
+          midGoal.smallGoals.forEach((smallGoal) => {
+            detached = detachGoalLink('small', smallGoal.id) || detached;
+          });
+        });
+        if (openTaskPickerId && bigGoal.midGoals.some((midGoal) =>
+          midGoal.smallGoals.some((smallGoal) => openTaskPickerId === `small:${smallGoal.id}`)
+        )) {
+          openTaskPickerId = null;
+        }
+        goals.bigGoals = goals.bigGoals.filter((item) => item.id !== bigGoal.id);
+        if (detached) saveTasks();
+        saveGoals();
+        renderGoals();
+      }, '大目標を削除'));
+      header.appendChild(main);
+      header.appendChild(actions);
+      bigItem.appendChild(header);
+
+      if (!bigGoal.collapsed) {
+        const children = document.createElement('div');
+        children.className = 'goal-children';
+        const midList = document.createElement('ul');
+        midList.className = 'mid-goal-list';
+
+        bigGoal.midGoals.forEach((midGoal) => {
+          const midItem = document.createElement('li');
+          midItem.className = 'mid-goal-card';
+          const midHeader = document.createElement('div');
+          midHeader.className = 'goal-card-header mid-goal-header';
+          const midMain = document.createElement('div');
+          midMain.className = 'goal-heading-main';
+          const midCollapse = createGoalCollapseButton(midGoal.collapsed, '中目標', () => {
+            midGoal.collapsed = !midGoal.collapsed;
+            saveGoals();
+            renderGoals();
+          });
+          const midTitle = createGoalTitle(midGoal, 'mid-goal-title');
+          const midDone = midGoal.smallGoals.filter((smallGoal) => smallGoal.done).length;
+          const midProgress = createGoalProgress(midDone, midGoal.smallGoals.length);
+          midMain.appendChild(midCollapse);
+          midMain.appendChild(midTitle);
+          midMain.appendChild(midProgress);
+
+          const midActions = document.createElement('div');
+          midActions.className = 'goal-actions';
+          midActions.appendChild(createGoalAction('＋小目標', 'goal-add-child-btn', () => {
+            openGoalAdd = openGoalAdd && openGoalAdd.type === 'small' && openGoalAdd.parentId === midGoal.id
+              ? null
+              : { type: 'small', parentId: midGoal.id };
+            renderGoals();
+            if (openGoalAdd) goalsView.querySelector('.goal-add-form--inline input').focus();
+          }));
+          midActions.appendChild(createGoalAction('×', 'goal-delete-btn', () => {
+            if (midGoal.smallGoals.length > 0 && !window.confirm('配下の小目標も含めて削除しますか？')) return;
+            let detached = false;
+            midGoal.smallGoals.forEach((smallGoal) => {
+              detached = detachGoalLink('small', smallGoal.id) || detached;
+            });
+            if (openTaskPickerId && midGoal.smallGoals.some((smallGoal) =>
+              openTaskPickerId === `small:${smallGoal.id}`
+            )) {
+              openTaskPickerId = null;
+            }
+            bigGoal.midGoals = bigGoal.midGoals.filter((item) => item.id !== midGoal.id);
+            if (detached) saveTasks();
+            saveGoals();
+            renderGoals();
+          }, '中目標を削除'));
+          midHeader.appendChild(midMain);
+          midHeader.appendChild(midActions);
+          midItem.appendChild(midHeader);
+
+          if (!midGoal.collapsed) {
+            const smallList = document.createElement('ul');
+            smallList.className = 'goal-item-list';
+            const sourceLabel = midGoal.title || bigGoal.title;
+            midGoal.smallGoals.forEach((smallGoal) => {
+              smallList.appendChild(createGoalItem(smallGoal, sourceLabel, 'small'));
+            });
+            if (openGoalAdd && openGoalAdd.type === 'small' && openGoalAdd.parentId === midGoal.id) {
+              const addSlot = document.createElement('li');
+              addSlot.className = 'goal-add-slot';
+              addSlot.appendChild(createGoalAddForm('小目標を追加...', '追加', (titleText) => {
+                midGoal.smallGoals.push({ id: generateId(), title: titleText, done: false });
+                openGoalAdd = null;
+                saveGoals();
+                renderGoals();
+              }, 'goal-add-form--inline'));
+              smallList.appendChild(addSlot);
+            }
+            midItem.appendChild(smallList);
+          }
+          midList.appendChild(midItem);
+        });
+
+        if (openGoalAdd && openGoalAdd.type === 'mid' && openGoalAdd.parentId === bigGoal.id) {
+          const addSlot = document.createElement('li');
+          addSlot.className = 'goal-add-slot';
+          addSlot.appendChild(createGoalAddForm('中目標を追加...', '追加', (titleText) => {
+            bigGoal.midGoals.push({ id: generateId(), title: titleText, collapsed: false, smallGoals: [] });
+            openGoalAdd = null;
+            saveGoals();
+            renderGoals();
+          }, 'goal-add-form--inline'));
+          midList.appendChild(addSlot);
+        }
+        children.appendChild(midList);
+        bigItem.appendChild(children);
+      }
+      bigGoalList.appendChild(bigItem);
+    });
+
+    const wishlistDone = goals.wishlist.filter((item) => item.done).length;
+    wishlistCount.textContent = `${wishlistDone} / ${goals.wishlist.length}`;
+    wishlistToggle.setAttribute('aria-expanded', String(!goals.wishlistCollapsed));
+    wishlistPanel.hidden = goals.wishlistCollapsed;
+    wishlistChevron.textContent = goals.wishlistCollapsed ? '▸' : '▾';
+    wishlistList.innerHTML = '';
+    wishlistEmpty.hidden = goals.wishlist.length > 0;
+    goals.wishlist.forEach((item) => {
+      wishlistList.appendChild(createGoalItem(item, 'やりたいこと', 'wishlist'));
+    });
+  }
+
+  function showGoalToast(message) {
+    clearTimeout(goalToastTimerId);
+    clearTimeout(goalToastHideTimerId);
+    goalToast.textContent = message;
+    goalToast.hidden = false;
+    requestAnimationFrame(() => goalToast.classList.add('is-visible'));
+    goalToastTimerId = setTimeout(() => {
+      goalToast.classList.remove('is-visible');
+      goalToastHideTimerId = setTimeout(() => {
+        goalToast.hidden = true;
+      }, 220);
+    }, 2400);
   }
 
   function createTaskText(task) {
@@ -570,7 +1222,10 @@
       createdAt: Date.now(),
       completedAt: null,
       isMust: false,
-      dueDate: null
+      dueDate: null,
+      sourceLabel: null,
+      sourceGoalType: null,
+      sourceGoalId: null
     };
 
     tasks.unshift(newTask);
@@ -615,9 +1270,12 @@
     }, 70);
 
     setTimeout(() => {
+      if (target.completedAt !== null) return;
       target.completedAt = Date.now();
       lastCompletedId = target.id;
+      const linkedGoalChanged = setLinkedGoalDone(target, true);
       saveTasks();
+      if (linkedGoalChanged) saveGoals();
       render();
       showToast('消化しました');
     }, 320);
@@ -632,12 +1290,14 @@
     restored.completedAt = null;
     tasks.unshift(restored);
     latestAddedId = restored.id;
+    const linkedGoalChanged = setLinkedGoalDone(restored, false);
 
     if (lastCompletedId === id) {
       hideToast();
     }
 
     saveTasks();
+    if (linkedGoalChanged) saveGoals();
     render();
   }
 
@@ -700,6 +1360,34 @@
     addTask(taskInput.value);
   });
 
+  tasksTab.addEventListener('click', () => setSelectedTab('tasks'));
+  goalsTab.addEventListener('click', () => setSelectedTab('goals'));
+
+  bindGoalInputForm(bigGoalForm, bigGoalInput, (title) => {
+    goals.bigGoals.push({
+      id: generateId(),
+      title,
+      collapsed: false,
+      midGoals: []
+    });
+    saveGoals();
+    renderGoals();
+    bigGoalInput.value = '';
+  });
+
+  bindGoalInputForm(wishlistForm, wishlistInput, (title) => {
+    goals.wishlist.push({ id: generateId(), title, done: false });
+    saveGoals();
+    renderGoals();
+    wishlistInput.value = '';
+  });
+
+  wishlistToggle.addEventListener('click', () => {
+    goals.wishlistCollapsed = !goals.wishlistCollapsed;
+    saveGoals();
+    renderGoals();
+  });
+
   completedToggle.addEventListener('click', () => {
     isCompletedOpen = !isCompletedOpen;
     completedToggle.setAttribute('aria-expanded', String(isCompletedOpen));
@@ -720,5 +1408,8 @@
   // 初期化
   loadCollapsedSections();
   loadTasks();
+  loadGoals();
+  loadSelectedTab();
+  setSelectedTab(selectedTab);
   render();
 })();
